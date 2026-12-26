@@ -3,7 +3,7 @@ on:
   # 05:17 to 20:17 in the Philippines. Not more often: every look wakes the website up, and its free hours are limited.
   schedule: [{ cron: "17 21-23,0-12 * * *" }]
   workflow_dispatch:
-  push: { paths: [copy.py, .github/workflows/copy.yml] }
+  push: { paths: [copy.py, app.json, .github/workflows/copy.yml] }
 permissions: { contents: write }
 concurrency: copy
 jobs:

@@ -4,6 +4,8 @@ import base64, datetime, hashlib, json, os, re, subprocess, sys, tempfile, time,
 SITE = "https://aralverse-studio.onrender.com/lessons/"
 LARGE = 256 * 1024          # the website gives smaller files itself
 LIST = "have.json"
+SENT = "app.json"           # the newest app, sent here in parts by send_app.py
+PARTS = "https://raw.githubusercontent.com/jbtecson10/aralverse-files/{}/"
 RELEASE = "files"
 SHA = re.compile(r"[0-9a-f]{64}")
 TRIES = 4
@@ -13,7 +15,7 @@ def get(path):
     """Opens a file of the website. A free website that sleeps needs about a minute to wake up."""
     for left in range(TRIES - 1, -1, -1):
         try:
-            return urllib.request.urlopen(SITE + path, timeout=120)
+            return urllib.request.urlopen(path if path.startswith("https://") else SITE + path, timeout=120)
         except urllib.error.HTTPError as e:
             if e.code < 500 or not left: raise
         except (urllib.error.URLError, TimeoutError):
@@ -35,11 +37,20 @@ def wanted(read):
     return files
 
 
+def sent_app(sent):
+    """The app that came here in parts, so that the website's storage does not have to give it."""
+    if not sent: return {}
+    if not SHA.fullmatch(sent["sha256"]) or not re.fullmatch(r"[0-9a-f]{40}", sent["commit"]): raise ValueError("app.json is wrong")
+    return {sent["sha256"] + ".apk": ([PARTS.format(sent["commit"]) + f"part{i}" for i in range(sent["parts"])], sent["sha256"], sent["size"])}
+
+
 def fetch(address, sha, size, into):
     digest, got = hashlib.sha256(), 0
-    with get(address) as r, open(into, "wb") as out:
-        while block := r.read(1 << 20):
-            digest.update(block); got += len(block); out.write(block)
+    with open(into, "wb") as out:
+        for one in [address] if isinstance(address, str) else address:
+            with get(one) as r:
+                while block := r.read(1 << 20):
+                    digest.update(block); got += len(block); out.write(block)
     if digest.hexdigest() != sha or got != size: raise OSError(f"{address} did not arrive whole")
 
 
@@ -55,10 +66,16 @@ class Release:
     def remove(self, name): self._gh("delete-asset", RELEASE, name, "--yes")
 
 
-def copy(release, read, fetch, before, month):
+def copy(release, read, fetch, before, month, sent=None):
     """Returns the new list. A file that is not needed any more leaves the list first and is removed at the next look: a phone may be on its way to it."""
-    need, here, missing = wanted(read), release.names(), 0
-    for name in here - set(need) - set(before["files"]): release.remove(name)
+    here, missing = release.names(), 0
+    try: need, known = wanted(read), True
+    except (urllib.error.URLError, TimeoutError) as e:
+        # What was here stays, and an app that was sent here does not need the website.
+        print(f"::warning::The website gives nothing now: {e}"); need, known = {}, False
+    need |= sent_app(sent)
+    if known:
+        for name in here - set(need) - set(before["files"]): release.remove(name)
     for name, (address, sha, size) in need.items():
         if name in here: continue
         with tempfile.TemporaryDirectory() as d:
@@ -70,16 +87,15 @@ def copy(release, read, fetch, before, month):
         here.add(name); print("copied", name, size)
     print(f"{len(need) - missing} of {len(need)} files are here")
     # The month changes the list at least once a month: GitHub stops the look after 60 days without a change.
-    return {"month": month, "files": sorted(set(need) & here)}
+    return {"month": month, "files": sorted((set(need) if known else set(need) | set(before["files"])) & here)}
 
 
 def main():
     before = json.load(open(LIST)) if os.path.exists(LIST) else {"files": []}
     def read(path):
         with get(path) as r: return r.read()
-    try: after = copy(Release(), read, fetch, before, datetime.date.today().isoformat()[:7])
-    except urllib.error.URLError as e:
-        print(f"::warning::The website gives nothing now: {e}"); return
+    sent = json.load(open(SENT)) if os.path.exists(SENT) else None
+    after = copy(Release(), read, fetch, before, datetime.date.today().isoformat()[:7], sent)
     with open(LIST, "w") as f: json.dump(after, f, indent=1)
 
 
