@@ -73,7 +73,8 @@ def copy(release, read, fetch, before, month, sent=None):
     except (urllib.error.URLError, TimeoutError) as e:
         # What was here stays, and an app that was sent here does not need the website.
         print(f"::warning::The website gives nothing now: {e}"); need, known = {}, False
-    need |= sent_app(sent)
+    # The app is a third of what the storage gives in a day: with one that was sent here, the website's is not fetched.
+    if sent: need = {n: v for n, v in need.items() if not n.endswith(".apk")} | sent_app(sent)
     if known:
         for name in here - set(need) - set(before["files"]): release.remove(name)
     for name, (address, sha, size) in need.items():
